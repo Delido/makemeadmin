@@ -17,11 +17,11 @@
       "default": "https://runasadmin.mendyka.dns.navy"
     },
     {
-      "name": "pcToken",
+      "name": "parentToken",
       "type": "password",
       "required": true,
-      "title": "pc_token",
-      "description": "Dasselbe Token wie in den Add-on-Optionen (pc_token)."
+      "title": "parent_token",
+      "description": "Das Eltern-Token aus den Add-on-Optionen (parent_token), nicht das der Kinder-PCs."
     }
   ],
   "commands": [

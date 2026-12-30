@@ -93,7 +93,7 @@ if (-not [System.Diagnostics.EventLog]::SourceExists($ServiceName)) {
 
 # --- Berechtigungen haerten ---
 # ProgramData\RunAsAdmin: Vererbung aus, SYSTEM+Administratoren Vollzugriff,
-# Benutzer nur Lesen (fuer config.json). Logs: Benutzer KEIN Zugriff.
+# Benutzer nur Lesen. config.json und Logs: Benutzer KEIN Zugriff.
 function Set-HardenedAcl {
     param([string]$Path, [switch]$DenyUsers)
     $acl = Get-Acl $Path
@@ -112,7 +112,7 @@ function Set-HardenedAcl {
     }
 
     if (-not $DenyUsers) {
-        # Authentifizierte Benutzer: nur Lesen/Ausfuehren (config.json lesbar fuer GUI)
+        # Authentifizierte Benutzer: nur Lesen/Ausfuehren
         $usersSid = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-11")
         $read = [System.Security.AccessControl.FileSystemRights]"ReadAndExecute"
         $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
@@ -123,7 +123,10 @@ function Set-HardenedAcl {
 
 Set-HardenedAcl -Path $DataDir
 Set-HardenedAcl -Path $LogDir -DenyUsers   # Kinder duerfen Protokolle nicht lesen/aendern
-Write-Host "Berechtigungen gesetzt (Kinder koennen Konfiguration und Protokolle nicht aendern)."
+# config.json enthaelt Token und PIN-Hash: nur SYSTEM und Administratoren.
+icacls $ConfigDest /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F" /remove:g "*S-1-5-11" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Die Rechte von $ConfigDest liessen sich nicht setzen." }
+Write-Host "Berechtigungen gesetzt (Kinder kommen nicht an Konfiguration und Protokolle)."
 
 # --- URL-Vorbehalte fuer die HTTP-Listener (laufen als LocalSystem) ---
 # CallbackPort (HA-Entscheidung) und CallbackPort+1 (Remote-Trigger).

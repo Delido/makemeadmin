@@ -19,6 +19,7 @@ public sealed class RequestHandler
     private readonly Elevator _elevator = new();
     private readonly TimeAdminManager _timeAdmin;
     private readonly TaskLauncher _taskLauncher;
+    private readonly PinGuard _pin = new();
 
     /// <summary>Feste Dauer der Admin-Zeit (laut Vorgabe 15 Minuten).</summary>
     public const int TimeAdminMinutes = 15;
@@ -124,13 +125,13 @@ public sealed class RequestHandler
                 Message = "Es ist noch keine Eltern-PIN eingerichtet. Bitte zuerst in den Einstellungen setzen.",
             };
 
-        if (string.IsNullOrEmpty(pin) || !Secret.VerifyPin(pin, _cfg.ParentPinHash))
+        if (!_pin.Check(pin, _cfg.ParentPinHash, out var pinError))
         {
             _log.Write("timeadmin.local_pin_wrong", new { requestingUser });
             return new TimeAdminResponse
             {
                 State = RequestState.Denied, Decision = "PinWrong",
-                Message = "Falsche PIN.",
+                Message = pinError,
             };
         }
 
@@ -485,9 +486,9 @@ public sealed class RequestHandler
         if (string.IsNullOrEmpty(_cfg.ParentPinHash))
             return new ElevationResponse { State = RequestState.Denied, Decision = "Policy",
                 Message = "Es ist keine Eltern-PIN gesetzt." };
-        if (string.IsNullOrEmpty(pin) || !Secret.VerifyPin(pin, _cfg.ParentPinHash))
+        if (!_pin.Check(pin, _cfg.ParentPinHash, out var pinError))
             return new ElevationResponse { State = RequestState.Denied, Decision = "PinWrong",
-                Message = "Falsche PIN." };
+                Message = pinError };
 
         var app = _cfg.AllowedApps.FirstOrDefault(a =>
             string.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase));
@@ -637,8 +638,8 @@ public sealed class RequestHandler
     {
         if (string.IsNullOrEmpty(_cfg.ParentPinHash))
             return new AdminCheckResponse { State = RequestState.Denied, Message = "Erst eine Eltern-PIN festlegen." };
-        if (string.IsNullOrEmpty(pin) || !Secret.VerifyPin(pin, _cfg.ParentPinHash))
-            return new AdminCheckResponse { State = RequestState.Denied, Message = "Falsche PIN." };
+        if (!_pin.Check(pin, _cfg.ParentPinHash, out var pinError))
+            return new AdminCheckResponse { State = RequestState.Denied, Message = pinError };
 
         var user = Elevator.GetActiveSessionUser();
         if (user is null)
@@ -745,11 +746,11 @@ public sealed class RequestHandler
 
         if (pinSet)
         {
-            if (string.IsNullOrEmpty(p.Pin) || !Secret.VerifyPin(p.Pin, _cfg.ParentPinHash))
+            if (!_pin.Check(p.Pin, _cfg.ParentPinHash, out var pinError))
             {
                 _log.Write("settings.pin_wrong", new { requestingUser });
                 return new SettingsResponse { State = RequestState.Denied, PinIsSet = true,
-                    Message = "Falsche PIN." };
+                    Message = pinError };
             }
         }
         else

@@ -29,33 +29,22 @@ public sealed class TimeAdminManager : IDisposable
     private int _processCount;
     private readonly List<string> _elevatedNames = new();
 
-    // --- Fenster-Minimierung (Feature 1): sobald die freigegebene App laeuft, nach
-    //     kurzer Karenz die Rechte wieder entziehen, statt die vollen Minuten offen
-    //     zu lassen. _expectedAppExe = Dateiname der App, auf deren Start wir warten.
-    private string? _expectedAppExe;
+    // --- App-Start: Das Kind ist nur dafür kurz Administrator. _guard kennt die App und
+    //     beurteilt, was in dieser Zeit erhöht startet. Bei der freigegebenen 15-Minuten-
+    //     Zeit ist _guard null: da darf das Kind starten, was es will.
+    private LaunchGuard? _guard;
     private Timer? _earlyRevokeTimer;
-    private bool _earlyRevokeArmed;
-    private const int EarlyRevokeGraceSeconds = 15;
+    // Ein laufendes Programm behält seine Rechte, auch wenn die Gruppe schon entzogen ist.
+    private const int EarlyRevokeGraceSeconds = 5;
 
-    // --- Missbrauchs-Erkennung (Feature 2): verdaechtige erhoehte Prozesse, die das
-    //     Kind NICHT ueber eine freigegebene App startet, sondern mit den kurz
-    //     gewaehrten Adminrechten selbst (regedit, cmd, Rechte-/Konten-Tools ...).
-    private static readonly HashSet<string> SuspiciousExes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "regedit.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe",
-        "mmc.exe", "taskmgr.exe", "net.exe", "net1.exe", "netplwiz.exe",
-        "lusrmgr.msc", "secpol.msc", "gpedit.msc", "services.msc", "compmgmt.msc",
-        "control.exe", "wscript.exe", "cscript.exe", "reg.exe", "sc.exe",
-        "bcdedit.exe", "cmdkey.exe", "runas.exe", "psexec.exe", "psexec64.exe",
-    };
+    // Wer vorher Administrator war. Wer danach dazugekommen ist, fliegt wieder raus.
+    private HashSet<SecurityIdentifier>? _adminsBefore;
 
     /// <summary>
-    /// Wird gefeuert, wenn waehrend einer kurz-Admin-Zeit ein VERDAECHTIGER erhoehter
-    /// Prozess erkannt wird (Kind nutzt die Rechte fuer etwas anderes als die App).
-    /// Nur MELDEN – der Entzug laeuft normal weiter (bewusste Entscheidung).
-    /// Argumente: (prozessName, pid).
+    /// Während eines App-Starts lief etwas anderes erhöht. Die Rechte sind dann schon
+    /// entzogen. Argumente: (Prozessname, PID, wurde beendet).
     /// </summary>
-    public Action<string, int>? OnSuspiciousActivity { get; set; }
+    public Action<string, int, bool>? OnSuspiciousActivity { get; set; }
 
     // Persistenter Zustand, damit eine Admin-Zeit einen Dienst-Neustart überlebt
     // bzw. nach einem Absturz sicher beendet werden kann (kein Dauer-Admin).
@@ -83,11 +72,18 @@ public sealed class TimeAdminManager : IDisposable
             if (parts.Length < 2) { TryDeleteState(); return; }
             var sid = new SecurityIdentifier(parts[0]);
             var expires = DateTimeOffset.Parse(parts[1]);
+            // Nur bei einem App-Start steht dahinter, wer vorher Administrator war.
+            var before = parts.Length > 2 && parts[2].Length > 0
+                ? parts[2].Split(',').Select(x => new SecurityIdentifier(x)).ToHashSet() : null;
+
+            // Ein App-Start wird nicht fortgesetzt: seine Überwachung gibt es nicht mehr.
+            if (before is not null) expires = DateTimeOffset.MinValue;
 
             if (expires <= DateTimeOffset.Now.AddSeconds(5))
             {
                 // Abgelaufen (oder fast) -> sofort entziehen.
                 Elevator.RemoveUserFromAdministrators(sid);
+                RemoveNewAdministrators(before);
                 _log.Write("timeadmin.recovered_revoke", new { sid = sid.Value, expires });
                 TryDeleteState();
             }
@@ -118,7 +114,8 @@ public sealed class TimeAdminManager : IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(StateFile)!);
-            File.WriteAllText(StateFile, $"{_activeSid?.Value}|{_expiresAt:o}");
+            var before = _guard is null || _adminsBefore is null ? "" : string.Join(',', _adminsBefore.Select(x => x.Value));
+            File.WriteAllText(StateFile, $"{_activeSid?.Value}|{_expiresAt:o}|{before}");
         }
         catch { }
     }
@@ -191,44 +188,34 @@ public sealed class TimeAdminManager : IDisposable
 
     /// <summary>
     /// Kurz-Admin für den Start einer FREIGEGEBENEN App (ohne Eltern-Freigabe, da
-    /// die App vorab dauerhaft erlaubt wurde). Gewährt für <paramref name="minutes"/>
-    /// Minuten Admin, damit die App erhöht im echten Kind-Kontext startet (sichtbar,
-    /// richtiges Profil). Läuft schon eine Admin-Zeit, wird der Timer nur verlängert.
-    /// Rückgabe: Ok = Konto ist jetzt (kurz) Admin, Programm kann gestartet werden.
+    /// die App vorab dauerhaft erlaubt wurde), damit sie erhöht im echten Kind-Kontext
+    /// startet (sichtbar, richtiges Profil). Sobald sie läuft, werden die Rechte wieder
+    /// entzogen, spätestens nach <paramref name="minutes"/> Minuten. Startet das Kind in
+    /// der Zeit etwas anderes erhöht, ist sofort Schluss.
     /// </summary>
-    public (bool Ok, string Message) GrantForAppLaunch(int minutes, string appName)
-        => GrantForAppLaunch(minutes, appName, null);
-
-    /// <param name="appExePath">
-    /// Pfad/Dateiname der App, auf deren erhöhten Start gewartet wird. Sobald dieser
-    /// Prozess läuft, werden die Rechte nach kurzer Karenz vorzeitig entzogen
-    /// (Fenster so kurz wie möglich). Null -> nur der feste Timer greift.
-    /// </param>
-    public (bool Ok, string Message) GrantForAppLaunch(int minutes, string appName, string? appExePath)
+    public (bool Ok, string Message) GrantForAppLaunch(int minutes, string appName, string appExePath)
     {
         lock (_gate)
         {
-            var exe = string.IsNullOrWhiteSpace(appExePath) ? null : Path.GetFileName(appExePath);
-
-            // Bereits Admin-Zeit aktiv? -> nur verlängern, kein neuer Grant.
+            if (_activeSid is not null && _guard is null)
+                return (true, "Du bist gerade ohnehin Administrator.");
             if (_activeSid is not null)
             {
-                var newExpiry = DateTimeOffset.Now.AddMinutes(minutes);
-                if (newExpiry > _expiresAt)
-                {
-                    _expiresAt = newExpiry;
-                    _timer?.Change(TimeSpan.FromMinutes(minutes), Timeout.InfiniteTimeSpan);
-                    WriteState();
-                }
-                // Neue App erwartet -> Früh-Entzug wieder scharf machen für diese App.
-                if (exe is not null) { _expectedAppExe = exe; _earlyRevokeArmed = false; }
+                // Gleich noch eine freigegebene App: auf sie warten, die Zeit beginnt neu.
+                _guard!.Expect(appExePath);
+                _earlyRevokeTimer?.Dispose(); _earlyRevokeTimer = null;
+                _expiresAt = DateTimeOffset.Now.AddMinutes(minutes);
+                _timer?.Change(TimeSpan.FromMinutes(minutes), Timeout.InfiniteTimeSpan);
+                WriteState();
                 _log.Write("applaunch.admin_extended", new { appName, minutes });
                 return (true, "Adminrechte (kurz) verlängert.");
             }
 
-            var user = Elevator.GetActiveSessionUser(s => _log.Write("applaunch.session_step", new { appName, step = s }));
+            var user = Elevator.GetActiveSessionUser(x => _log.Write("applaunch.session_step", new { appName, step = x }));
             if (user is null)
                 return (false, "Keine aktive Benutzersitzung gefunden.");
+
+            var before = Elevator.AdministratorMembers();
 
             // Schon dauerhaft Admin? Dann ist nichts zu tun – App startet ohnehin erhöht.
             if (!Elevator.AddUserToAdministrators(user.Value.Sid, out var detail))
@@ -242,19 +229,25 @@ public sealed class TimeAdminManager : IDisposable
             _expiresAt = DateTimeOffset.Now.AddMinutes(minutes);
             _processCount = 0;
             _elevatedNames.Clear();
-            _expectedAppExe = exe;
-            _earlyRevokeArmed = false;
+            _adminsBefore = before;
+            _guard = new LaunchGuard();
+            _guard.Expect(appExePath);
             WriteState();
 
-            _log.Write("applaunch.admin_granted", new { appName, minutes, user = user.Value.Full, detail, expectedExe = exe });
+            _log.Write("applaunch.admin_granted", new { appName, minutes, user = user.Value.Full, detail, path = appExePath });
             // Auch als echte Admin-Zeit melden, damit das Add-on-Dashboard eine Session
             // anlegt ("Admin-Zeiten pro Tag"). Beendet wird sie durch timeadmin.revoked
             // (mit der Liste der erhoeht gestarteten Programme -> "Meistgenutzte Admin-Programme").
             _log.Write("timeadmin.granted", new { user = user.Value.Full, minutes, reason = $"App-Start: {appName}" });
-            StartProcessWatch(user.Value.Account);
             _timer = new Timer(_ => Revoke("applaunch_timeout"), null,
                 TimeSpan.FromMinutes(minutes), Timeout.InfiniteTimeSpan);
 
+            // Ohne Überwachung keine Rechte: sonst wäre das Kind unbeobachtet Administrator.
+            if (!StartProcessWatch(user.Value.Account))
+            {
+                Revoke("watch_failed");
+                return (false, "Die Überwachung ließ sich nicht starten.");
+            }
             return (true, $"Kurz-Admin für {minutes} Minuten gewährt.");
         }
     }
@@ -268,6 +261,7 @@ public sealed class TimeAdminManager : IDisposable
             try { Elevator.RemoveUserFromAdministrators(_activeSid); }
             catch (Exception ex) { _log.Write("timeadmin.revoke_error", new { error = ex.Message }); }
 
+            RemoveNewAdministrators(_guard is null ? null : _adminsBefore);
             StopProcessWatch();
             // Liste der Programme bereinigen (ohne .exe) für die HA-Zusammenfassung.
             var apps = _elevatedNames
@@ -283,13 +277,31 @@ public sealed class TimeAdminManager : IDisposable
 
             _timer?.Dispose(); _timer = null;
             _earlyRevokeTimer?.Dispose(); _earlyRevokeTimer = null;
-            _earlyRevokeArmed = false; _expectedAppExe = null;
+            _guard = null; _adminsBefore = null;
             _activeSid = null; _activeAccount = null;
             TryDeleteState();
         }
     }
 
-    private void StartProcessWatch(string account)
+    /// <summary>
+    /// Entfernt, wer seit dem Beginn eines App-Starts Administrator geworden ist. Sonst
+    /// könnte sich das Kind in diesen Sekunden ein zweites Konto anlegen.
+    /// </summary>
+    private void RemoveNewAdministrators(HashSet<SecurityIdentifier>? before)
+    {
+        if (before is null || Elevator.AdministratorMembers() is not { } now) return;
+        foreach (var sid in now.Except(before))
+        {
+            try
+            {
+                Elevator.RemoveUserFromAdministrators(sid);
+                _log.Write("admin.new_member_removed", new { sid = sid.Value, account = TryResolveAccount(sid) });
+            }
+            catch (Exception ex) { _log.Write("admin.new_member_remove_failed", new { sid = sid.Value, error = ex.Message }); }
+        }
+    }
+
+    private bool StartProcessWatch(string account)
     {
         try
         {
@@ -299,55 +311,68 @@ public sealed class TimeAdminManager : IDisposable
             {
                 try
                 {
+                    int Number(string key) => Convert.ToInt32(e.NewEvent.Properties[key]?.Value ?? 0);
                     var name = e.NewEvent.Properties["ProcessName"]?.Value?.ToString() ?? "?";
-                    var pidStr = e.NewEvent.Properties["ProcessID"]?.Value?.ToString() ?? "0";
-                    if (!int.TryParse(pidStr, out var pid)) return;
-
-                    // NUR Prozesse erfassen, die tatsächlich ERHÖHT (Admin) laufen –
-                    // das sind die interessanten. Normale Prozesse ignorieren.
-                    if (!Native.ProcessInfo.IsElevated(pid)) return;
-
-                    bool isExpectedApp;
-                    bool isSuspicious = SuspiciousExes.Contains(name);
-                    lock (_gate)
-                    {
-                        _processCount++;
-                        if (!_elevatedNames.Contains(name)) _elevatedNames.Add(name);
-                        isExpectedApp = _expectedAppExe is not null &&
-                            string.Equals(name, _expectedAppExe, StringComparison.OrdinalIgnoreCase);
-
-                        // Feature 1: Die erwartete App läuft jetzt erhöht -> Fenster
-                        // schließen. Noch kurze Karenz, damit Anti-Cheat-Dienst/Launcher
-                        // -Kindprozesse sich einrichten können, dann sofort entziehen.
-                        if (isExpectedApp && !_earlyRevokeArmed)
-                        {
-                            _earlyRevokeArmed = true;
-                            _earlyRevokeTimer = new Timer(_ => Revoke("app_running_early"), null,
-                                TimeSpan.FromSeconds(EarlyRevokeGraceSeconds), Timeout.InfiniteTimeSpan);
-                            _log.Write("applaunch.app_detected", new
-                            {
-                                account, name, pid, revokeInSeconds = EarlyRevokeGraceSeconds,
-                            });
-                        }
-                    }
-                    _log.Write("timeadmin.process", new { account, name, pid, elevated = true, suspicious = isSuspicious });
-
-                    // Feature 2: verdächtiger erhöhter Prozess (nicht die freigegebene
-                    // App) -> nur MELDEN, Fenster läuft normal weiter.
-                    if (isSuspicious && !isExpectedApp)
-                    {
-                        _log.Write("admin.suspicious", new { account, name, pid });
-                        try { OnSuspiciousActivity?.Invoke(name, pid); } catch { }
-                    }
+                    OnProcessStarted(account, name, Number("ProcessID"), Number("ParentProcessID"));
                 }
                 catch { /* nie werfen */ }
             };
             _procWatcher.Start();
+            return true;
         }
         catch (Exception ex)
         {
             _log.Write("timeadmin.watch_failed", new { error = ex.Message });
+            return false;
         }
+    }
+
+    private void OnProcessStarted(string account, string name, int pid, int parentPid)
+    {
+        var (elevated, path, user) = Native.ProcessInfo.Describe(pid);
+        var verdict = Verdict.Ignore;
+        lock (_gate)
+        {
+            if (_activeSid is null) return;
+            if (_guard is not null)
+                verdict = _guard.Judge(pid, parentPid, name, path, elevated, user == _activeSid);
+
+            // NUR Prozesse erfassen, die tatsächlich ERHÖHT (Admin) laufen –
+            // das sind die interessanten. Normale Prozesse ignorieren.
+            if (!elevated) return;
+            _processCount++;
+            if (!_elevatedNames.Contains(name)) _elevatedNames.Add(name);
+
+            if (verdict == Verdict.AppRunning && _earlyRevokeTimer is null)
+            {
+                _earlyRevokeTimer = new Timer(_ => Revoke("app_running_early"), null,
+                    TimeSpan.FromSeconds(EarlyRevokeGraceSeconds), Timeout.InfiniteTimeSpan);
+                _log.Write("applaunch.app_detected", new { account, name, pid, revokeInSeconds = EarlyRevokeGraceSeconds });
+            }
+        }
+
+        var stop = verdict is Verdict.Foreign or Verdict.Dangerous;
+        // Was nur fremd ist, läuft weiter: es kann ein Spiel sein, das sein schon
+        // laufender Starter öffnet. Die Rechte sind aber in jedem Fall weg.
+        var killed = verdict == Verdict.Dangerous && TryKill(pid);
+        // Nicht hier entziehen: Revoke beendet die Überwachung, die uns gerade aufruft.
+        if (stop) Task.Run(() => Revoke("foreign_process"));
+
+        _log.Write("timeadmin.process", new { account, name, path, pid, elevated = true, verdict = verdict.ToString() });
+        if (!stop) return;
+        _log.Write("admin.suspicious", new { account, name, path, pid, killed });
+        try { OnSuspiciousActivity?.Invoke(name, pid, killed); } catch { }
+    }
+
+    private static bool TryKill(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            p.Kill(entireProcessTree: true);
+            return true;
+        }
+        catch { return false; }
     }
 
     private void StopProcessWatch()

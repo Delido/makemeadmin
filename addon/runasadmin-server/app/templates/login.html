@@ -27,9 +27,10 @@
     <div style="font-size:34px">🛡️</div>
     <h1>RunAsAdmin</h1>
     <div class="sub">Bitte Eltern-PIN eingeben, um das Dashboard zu öffnen.</div>
+    {% if pin_fehlt %}<div class="err">Es ist keine dashboard_pin gesetzt. Ohne sie geht das Dashboard nur über die Home-Assistant-Seitenleiste.</div>{% endif %}
     <input type="password" name="pin" inputmode="numeric" autofocus placeholder="PIN">
     <button type="submit">Anmelden</button>
-    {% if fehler %}<div class="err">Falsche PIN. Bitte erneut versuchen.</div>{% endif %}
+    {% if fehler == "gesperrt" %}<div class="err">Zu viele falsche PINs. Bitte in 5 Minuten erneut versuchen.</div>{% elif fehler %}<div class="err">Falsche PIN. Bitte erneut versuchen.</div>{% endif %}
   </form>
 </body>
 </html>

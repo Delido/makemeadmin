@@ -33,12 +33,12 @@ export type Decision = "allow" | "allow_always" | "deny";
 
 interface Prefs {
   serverUrl: string;
-  pcToken: string;
+  parentToken: string;
 }
 
 function prefs(): Prefs {
   const p = getPreferenceValues<Prefs>();
-  return { serverUrl: (p.serverUrl || "").replace(/\/+$/, ""), pcToken: p.pcToken || "" };
+  return { serverUrl: (p.serverUrl || "").replace(/\/+$/, ""), parentToken: p.parentToken || "" };
 }
 
 /** Basis-URL fuer useFetch (GET /api/parent/overview). */
@@ -48,15 +48,15 @@ export function overviewUrl(): string {
 
 /** Header fuer die GET-Abfrage (Token im Header). */
 export function authHeaders(): Record<string, string> {
-  return { "X-RAA-Token": prefs().pcToken };
+  return { "X-RAA-Token": prefs().parentToken };
 }
 
 async function post(path: string, body: Record<string, unknown>): Promise<void> {
-  const { serverUrl, pcToken } = prefs();
+  const { serverUrl, parentToken } = prefs();
   const resp = await fetch(`${serverUrl}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ Token: pcToken, ...body }),
+    body: JSON.stringify({ Token: parentToken, ...body }),
   });
   if (!resp.ok) {
     let detail = `HTTP ${resp.status}`;

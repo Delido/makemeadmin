@@ -10,8 +10,8 @@
 type ExtensionPreferences = {
   /** Server-URL - Basis-URL des RunAsAdmin-Add-ons (ohne abschliessenden /). Zoraxy oder LAN. */
   "serverUrl": string,
-  /** pc_token - Dasselbe Token wie in den Add-on-Optionen (pc_token). */
-  "pcToken": string
+  /** parent_token - Das Eltern-Token aus den Add-on-Optionen (parent_token), nicht das der Kinder-PCs. */
+  "parentToken": string
 }
 
 /** Preferences accessible in all the extension's commands */

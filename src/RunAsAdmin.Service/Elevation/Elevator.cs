@@ -725,6 +725,25 @@ public sealed class Elevator
     public static bool AddUserToAdministrators(SecurityIdentifier sid, out string detail)
         => AddToAdministrators(sid, out detail);
 
+    /// <summary>Wer in der lokalen Administratorengruppe ist, oder null, wenn das nicht zu erfahren ist.</summary>
+    public static HashSet<SecurityIdentifier>? AdministratorMembers()
+    {
+        foreach (var grp in AdminGroupNames())
+        {
+            if (NetLocalGroupGetMembers(null, grp, 0, out var buf, -1, out var count, out _, IntPtr.Zero) != NERR_Success)
+                continue;
+            try
+            {
+                var members = new HashSet<SecurityIdentifier>();
+                for (var i = 0; i < count; i++)
+                    members.Add(new SecurityIdentifier(Marshal.ReadIntPtr(buf, i * IntPtr.Size)));
+                return members;
+            }
+            finally { _ = NetApiBufferFree(buf); }
+        }
+        return null;
+    }
+
     public static void RemoveUserFromAdministrators(SecurityIdentifier sid)
         => RemoveFromAdministrators(sid);
 

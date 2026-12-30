@@ -2,6 +2,7 @@
 import os
 import hmac
 import hashlib
+import secrets
 import time
 
 import httpx
@@ -12,13 +13,21 @@ from jinja2 import Environment, FileSystemLoader
 from . import db
 
 PC_TOKEN = os.environ.get("RAA_PC_TOKEN", "")
+# Nur fuer Eltern-Werkzeuge. pc_token liegt auf den Kinder-PCs und darf nichts freigeben.
+PARENT_TOKEN = os.environ.get("RAA_PARENT_TOKEN", "")
 NOTIFY_SERVICE = os.environ.get("RAA_NOTIFY_SERVICE", "")
 SUPERVISOR_TOKEN = os.environ.get("RAA_SUPERVISOR_TOKEN", "")
 # Eigener Dashboard-Zugangsschutz (unabhaengig vom HA-Login, da auch die Kinder
-# ein HA-Login haben). Leer = kein Schutz (Abwaertskompatibel).
+# ein HA-Login haben). Leer = Dashboard nur ueber HA-Ingress, nicht ueber den Port.
 DASHBOARD_PIN = os.environ.get("RAA_DASHBOARD_PIN", "")
-# Secret zum Signieren des Login-Cookies (aus pc_token abgeleitet, stabil pro Lauf).
-_COOKIE_SECRET = hashlib.sha256(("cookie:" + PC_TOKEN).encode()).hexdigest()
+# Secret zum Signieren des Login-Cookies, bei jedem Start neu. Nie aus pc_token ableiten:
+# wer einen Kinder-PC hat, koennte sich sonst selbst ein Cookie ausstellen.
+_COOKIE_SECRET = secrets.token_hex(32)
+# Von hier leitet der HA-Supervisor Ingress-Aufrufe weiter (nach dem HA-Login).
+_INGRESS_HOST = "172.30.32.2"
+_LOGIN_TRIES = 5
+_LOGIN_LOCK = 5 * 60
+_login_fails: dict[str, list[float]] = {}
 _COOKIE_NAME = "raa_auth"
 _COOKIE_TTL = 8 * 3600   # 8 Stunden
 
@@ -42,10 +51,24 @@ def _cookie_valid(value: str | None) -> bool:
         return False
 
 
+def _host(req: Request) -> str:
+    return req.client.host if req.client else ""
+
+
+def _login_locked(host: str) -> bool:
+    """true, wenn von dort in den letzten Minuten zu oft eine falsche PIN kam."""
+    recent = [t for t in _login_fails.get(host, []) if time.time() - t < _LOGIN_LOCK]
+    if recent:
+        _login_fails[host] = recent
+    else:
+        _login_fails.pop(host, None)
+    return len(recent) >= _LOGIN_TRIES
+
+
 def _authed(req: Request) -> bool:
-    """true, wenn kein PIN gesetzt ist ODER ein gueltiges Login-Cookie vorliegt."""
+    """true bei gueltigem Login-Cookie. Ohne PIN nur, wer ueber HA-Ingress kommt."""
     if not DASHBOARD_PIN:
-        return True
+        return _host(req) == _INGRESS_HOST
     return _cookie_valid(req.cookies.get(_COOKIE_NAME))
 
 app = FastAPI(title="RunAsAdmin Server")
@@ -118,10 +141,15 @@ def check_token(token: str | None):
 def _check_parent(req: Request, data: dict | None = None):
     """
     Schutz der Eltern-API (Raycast). Token aus Body-Feld 'Token' (POST) ODER
-    Header 'X-RAA-Token' (GET). Nutzt dasselbe pc_token wie die Kinder-PCs.
+    Header 'X-RAA-Token' (GET). Eigenes parent_token, NICHT das der Kinder-PCs.
     """
-    token = (data or {}).get("Token") or req.headers.get("X-RAA-Token")
-    check_token(token)
+    if not PARENT_TOKEN:
+        raise HTTPException(status_code=403, detail="In den Add-on-Optionen ist kein parent_token gesetzt")
+    if hmac.compare_digest(PARENT_TOKEN.encode(), PC_TOKEN.encode()):
+        raise HTTPException(status_code=403, detail="parent_token muss sich von pc_token unterscheiden")
+    token = (data or {}).get("Token") or req.headers.get("X-RAA-Token") or ""
+    if not hmac.compare_digest(str(token).encode(), PARENT_TOKEN.encode()):
+        raise HTTPException(status_code=403, detail="Ungueltiges parent_token")
 
 
 async def ha_notify(title: str, message: str, actions: list[dict] | None = None,
@@ -312,7 +340,9 @@ async def api_event(req: Request):
         proc = d.get("process") or "?"
         await ha_notify(
             title=f"RunAsAdmin: verdaechtige Aktion auf {computer}",
-            message=f"Waehrend der kurzen Adminrechte wurde '{proc}' erhoeht gestartet.",
+            message=f"Waehrend der kurzen Adminrechte wurde '{proc}' erhoeht gestartet. "
+                    "Die Rechte sind entzogen"
+                    + (", das Programm ist beendet." if d.get("killed") else ". Das Programm laeuft noch."),
             tag=f"raa_suspicious_{computer}",
         )
     return {"ok": True}
@@ -333,16 +363,21 @@ def _parse_detail(detail):
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request, fehler: str = ""):
-    return render("login.html", fehler=fehler)
+    return render("login.html", fehler=fehler, pin_fehlt=not DASHBOARD_PIN)
 
 
 @app.post("/login")
 async def login(request: Request, pin: str = Form("")):
-    if DASHBOARD_PIN and hmac.compare_digest(pin, DASHBOARD_PIN):
+    host = _host(request)
+    if _login_locked(host):
+        return RedirectResponse("login?fehler=gesperrt", status_code=303)
+    if DASHBOARD_PIN and hmac.compare_digest(pin.encode(), DASHBOARD_PIN.encode()):
+        _login_fails.pop(host, None)
         resp = RedirectResponse("./", status_code=303)
         resp.set_cookie(_COOKIE_NAME, _make_cookie(), max_age=_COOKIE_TTL,
                         httponly=True, samesite="lax")
         return resp
+    _login_fails.setdefault(host, []).append(time.time())
     return RedirectResponse("login?fehler=1", status_code=303)
 
 
@@ -461,7 +496,7 @@ async def chartjs():
 
 
 # ---------------- Eltern-API (Raycast-Plugin) ----------------
-# JSON rein/raus, mit pc_token geschuetzt (Body 'Token' oder Header 'X-RAA-Token').
+# JSON rein/raus, mit parent_token geschuetzt (Body 'Token' oder Header 'X-RAA-Token').
 # Spiegelt die Dashboard-Aktionen, aber ohne Cookie/Formular/Redirect.
 
 @app.get("/api/parent/overview")

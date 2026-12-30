@@ -197,6 +197,18 @@ internal static partial class Win32
     internal static extern int NetLocalGroupDelMembers(string? servername, string groupname,
         int level, ref LOCALGROUP_MEMBERS_INFO_0 buf, int totalentries);
 
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    internal static extern int NetLocalGroupGetMembers(string? servername, string groupname,
+        int level, out IntPtr buf, int prefmaxlen, out int entriesread, out int totalentries, IntPtr resume);
+
+    [DllImport("netapi32.dll")]
+    internal static extern int NetApiBufferFree(IntPtr buf);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool QueryFullProcessImageName(IntPtr hProcess, int flags,
+        System.Text.StringBuilder name, ref int size);
+
     // Rückgabewerte
     internal const int NERR_Success = 0;
     internal const int ERROR_MEMBER_IN_ALIAS = 1378; // schon Mitglied

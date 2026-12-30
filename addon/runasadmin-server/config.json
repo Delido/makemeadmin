@@ -1,6 +1,6 @@
 {
   "name": "RunAsAdmin Server",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "slug": "runasadmin_server",
   "description": "Zentrale Steuerung und Verlauf fuer RunAsAdmin auf den Kinder-PCs",
   "url": "https://github.com/Delido/makemeadmin",
@@ -21,11 +21,13 @@
   "map": ["addon_config:rw"],
   "options": {
     "pc_token": "",
+    "parent_token": "",
     "notify_service": "",
     "dashboard_pin": ""
   },
   "schema": {
     "pc_token": "password",
+    "parent_token": "password?",
     "notify_service": "str?",
     "dashboard_pin": "password?"
   }

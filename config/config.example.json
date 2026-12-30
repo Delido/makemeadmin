@@ -22,8 +22,8 @@
       "Name": "UniGetUI",
       "Path": "",
       "Category": "Tool",
-      "AutoApprove": true,
-      "Reason": "App-Updates/Installationen benoetigen Adminrechte."
+      "AutoApprove": false,
+      "Reason": "Kann alles installieren - deshalb jedes Mal fragen."
     },
     {
       "Name": "SignalRGB",

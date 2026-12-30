@@ -55,12 +55,14 @@ public static class FileVerifier
 
     /// <summary>
     /// Liest den Herausgeber aus der Authenticode-Signatur. Gibt (false, "") zurück,
-    /// wenn die Datei nicht signiert ist oder die Signaturkette ungültig ist.
+    /// wenn die Datei nicht signiert ist, seit dem Signieren verändert wurde oder die
+    /// Signaturkette ungültig ist.
     /// </summary>
     public static (bool Ok, string Publisher) AuthenticodePublisher(string path)
     {
         try
         {
+            if (!Authenticode.ContentMatchesSignature(path)) return (false, "");
             using var cert = new X509Certificate2(X509Certificate.CreateFromSignedFile(path));
             using var chain = new X509Chain();
             chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;

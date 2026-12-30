@@ -160,8 +160,9 @@ public sealed class Installer
         // zu strenge ACL hinterlassen haben, die Vererbung allein nicht aufhebt.
         if (File.Exists(ConfigDest))
         {
+            // Benutzer duerfen sie NICHT lesen: darin stehen Token und PIN-Hash.
             Run("icacls", $"\"{ConfigDest}\" /inheritance:r");
-            Run("icacls", $"\"{ConfigDest}\" /grant:r \"*S-1-5-18:F\" \"*S-1-5-32-544:F\" \"*S-1-5-11:R\"");
+            Run("icacls", $"\"{ConfigDest}\" /grant:r \"*S-1-5-18:F\" \"*S-1-5-32-544:F\" /remove:g \"*S-1-5-11\"");
         }
         Step("Berechtigungen gehärtet (Kinder können Konfiguration/Protokolle nicht ändern).");
     }

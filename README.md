@@ -10,9 +10,8 @@ Es gibt zwei Wege, die sich ergänzen:
 
 - **Spiele dauerhaft freigeben** (für den Alltag): Ein Spiel (z. B. mit Anti-Cheat,
   oder SignalRGB) wird **einmalig** freigegeben und startet danach immer selbst
-  erhöht – **ohne UAC, ohne dass das Kind Admin wird, ohne tägliches Nachfragen**.
-  Technisch über eine geplante Aufgabe (Task Scheduler), die genau diese `.exe`
-  erhöht startet.
+  erhöht – **ohne tägliches Nachfragen**. Technisch wird das Kind dafür nur für den
+  Moment des Starts Administrator; der Dienst überwacht das (siehe *Sicherheit*).
 - **Adminrechte auf Zeit** (für Ausnahmen, z. B. mal etwas installieren): Das Kind
   fragt **15 Minuten Admin** an, ein Elternteil gibt frei, danach automatischer
   Entzug. Protokolliert, welche Programme in der Zeit erhöht liefen.
@@ -21,7 +20,7 @@ Es gibt zwei Wege, die sich ergänzen:
 
 Die App auf dem Kinder-PC: Seitenleiste (Start · Apps · Verlauf · Status · Eltern).
 Hier der Reiter „Apps" – dauerhaft freigegebene Programme (Spiele und Tools) startet
-das Kind per Klick erhöht, ohne UAC und ohne Admin zu werden.
+das Kind per Klick erhöht, ohne jedes Mal zu fragen.
 
 ---
 
@@ -49,12 +48,11 @@ das Kind per Klick erhöht, ohne UAC und ohne Admin zu werden.
 
 1. Kind: Rechtsklick auf die Spiel-`.exe` → **„Mit Adminrechten anfragen"**.
 2. Elternteil gibt frei und wählt **„Immer erlauben"** (per Handy, Dashboard oder PIN).
-3. Der Dienst legt für dieses Spiel eine **geplante Aufgabe** an (läuft als der
-   angemeldete Benutzer mit höchsten Rechten) und sichert die Datei per
+3. Der Dienst trägt das Spiel dauerhaft ein und sichert die Datei per
    **Hash/Herausgeber** gegen Austausch ab.
 4. Das Programm erscheint im Reiter **„Apps"** (als Spiel oder Tool) und im
-   **Tray-Menü**. Ab jetzt startet das Kind es dort per Klick – erhöht, ohne UAC, nur
-   dieses eine Programm.
+   **Tray-Menü**. Ab jetzt startet das Kind es dort per Klick – erhöht, ohne Nachfrage
+   bei den Eltern.
 
 ## Ablauf: Adminrechte auf Zeit (15 Min)
 
@@ -136,7 +134,17 @@ Klartext – auch nicht in der Konfigurationsdatei.
   als gesalzener Hash. Änderbar nur über die PIN-geschützten Einstellungen.
 - **Dieses Repo enthält keine persönlichen Daten** – keine HA-Adresse, kein Secret.
 - **Gehärtete Rechte:** Konfiguration (`C:\ProgramData\RunAsAdmin\config.json`) und
-  Protokolle sind per ACL für die Kinder gesperrt.
+  Protokolle sind per ACL für die Kinder gesperrt, auch zum Lesen. DPAPI allein schützt
+  nicht vor Benutzern desselben PCs.
+- **App-Start überwacht:** Beim Start einer freigegebenen App ist das Kind kurz
+  Administrator: bis 5 Sekunden, nachdem sie erhöht läuft, höchstens 2 Minuten. Startet es
+  in der Zeit etwas anderes erhöht, werden die Rechte sofort entzogen und die Eltern
+  benachrichtigt; Werkzeuge wie `cmd` oder `regedit` werden beendet. Neue Administratoren
+  werden wieder entfernt. **Ganz dicht ist das nicht:** Wer schnell genug ist, kann in
+  diesem Moment Schaden anrichten. Gib nur Programme frei, die wirklich Adminrechte brauchen.
+- **PIN-Sperre:** Nach fünf falschen PINs ist die Eingabe 5 Minuten gesperrt, danach länger.
+- **Zwei Token:** `pc_token` liegt auf den Kinder-PCs und kann nur anfragen. Freigeben über
+  die API kann nur `parent_token`.
 - **Spiele-Start abgesichert:** Vor jedem Start wird die `.exe` gegen den hinterlegten
   Hash/Herausgeber geprüft – eine ausgetauschte Datei startet nicht.
 - **Zeitlich begrenzt:** 15-Min-Rechte werden automatisch entzogen – auch nach einem
@@ -190,6 +198,7 @@ Voraussetzung: .NET 8 SDK.
 
 ```powershell
 .\install\Publish.ps1    # baut Service/GUI/Installer self-contained nach .\publish
+dotnet test               # Tests des Dienstes; Add-on: python -m pytest addon/tests
 ```
 
 Die Versionsnummer wird zentral in `Directory.Build.props` gepflegt (gilt für alle
@@ -199,10 +208,7 @@ Projekte, damit die Dateiversion jeder exe zum Release passt).
 
 ## Hinweise / Grenzen
 
-- Der **Task-Scheduler-Start** für Spiele ist der zuverlässige Weg, erhöht und
-  sichtbar zu starten. Ob ein bestimmter Anti-Cheat einen so gestarteten Prozess
-  akzeptiert, kann je nach Spiel variieren.
-- Bei **Microsoft-Konten** kann der Kontoname für die geplante Aufgabe abweichen –
-  wird im Protokoll sichtbar, falls das Anlegen fehlschlägt.
+- Ob ein bestimmter Anti-Cheat ein erhöht gestartetes Spiel akzeptiert, kann je nach
+  Spiel variieren.
 - Die „erhöht gelaufen?"-Erkennung fängt Programme mit Admin-Token; je nach
   Spiel/Launcher kann die Liste nachjustiert werden.

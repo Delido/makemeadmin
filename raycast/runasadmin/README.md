@@ -18,12 +18,13 @@ In den Extension-Einstellungen eintragen:
 - **Server-URL** – Basis-URL des Add-ons, ohne abschließenden `/`.
   - Über Zoraxy (auch von unterwegs): `https://runasadmin.mendyka.dns.navy`
   - Oder lokal im Heimnetz: `http://<HA-IP>:8099`
-- **pc_token** – dasselbe Token wie in den Add-on-Optionen (`pc_token`).
+- **parent_token** – das Eltern-Token aus den Add-on-Optionen (`parent_token`). Nicht das `pc_token`:
+  das liegt auf den Kinder-PCs und darf nichts freigeben.
 
 ## Sicherheit
 
 Alle Aktionen laufen über token-geschützte Endpunkte (`/api/parent/...`). Ohne gültiges
-`pc_token` antwortet das Add-on mit `403`. Das Token wird in Raycast als Passwort gespeichert.
+`parent_token` antwortet das Add-on mit `403`. Das Token wird in Raycast als Passwort gespeichert.
 
 ## Entwicklung
 
