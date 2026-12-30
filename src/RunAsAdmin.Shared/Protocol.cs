@@ -34,6 +34,10 @@ public enum PipeVerb
     LaunchGame = 12,
     /// <summary>Eine dauerhaft freigegebene App wieder entfernen (PIN-geschützt).</summary>
     RemoveApp = 13,
+    /// <summary>Ein neues Programm über winget installieren (nur mit Freigabe).</summary>
+    InstallPackage = 14,
+    /// <summary>Programme über winget aktualisieren: eins (PackageId) oder alle.</summary>
+    UpdatePackages = 15,
 }
 
 /// <summary>Antwort auf AdminCheck / Demote.</summary>
@@ -68,6 +72,11 @@ public sealed class PipeMessage
     public string? Reason { get; set; }
     /// <summary>Pfad zum heruntergeladenen Update-ZIP (für ApplyUpdate).</summary>
     public string? UpdateZipPath { get; set; }
+
+    /// <summary>winget-Kennung für InstallPackage/UpdatePackages; leer = alle.</summary>
+    public string? PackageId { get; set; }
+    /// <summary>true, wenn niemand darum gebeten hat (tägliches Aktualisieren).</summary>
+    public bool Auto { get; set; }
 
     /// <summary>Für GetSettings/SaveSettings/PinStatus.</summary>
     public SettingsPayload? Settings { get; set; }
@@ -196,6 +205,9 @@ public sealed class ApprovalAsk
     public string AppName { get; set; } = "";
     public string Path { get; set; } = "";
     public string? Reason { get; set; }
+
+    /// <summary>"install" = ein Programm installieren; leer = Adminrechte.</summary>
+    public string Kind { get; set; } = "";
 
     /// <summary>Secret für den Rückkanal.</summary>
     public string Secret { get; set; } = "";

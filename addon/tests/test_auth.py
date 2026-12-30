@@ -101,3 +101,32 @@ def test_parents_learn_what_happened_to_a_foreign_program(load, monkeypatch, kil
     detail = json.dumps({"process": "cmd.exe", "killed": killed})
     c.post("/api/event", json={"Token": "kind", "Computer": "PC", "Type": "admin.suspicious_alert", "Detail": detail})
     assert len(sent) == 1 and "cmd.exe" in sent[0] and text in sent[0]
+
+
+def test_a_program_is_approved_without_talk_of_admin_rights(load, monkeypatch):
+    main, c = load()
+    sent = []
+
+    async def notify(title, message, actions=None, tag=None):
+        sent.append((message, [a["title"] for a in actions]))
+    monkeypatch.setattr(main, "ha_notify", notify)
+    c.post("/api/request", json={"Token": "kind", "Computer": "PC", "User": "k", "RequestId": "r1", "Kind": "install",
+                                 "AppName": "Programm installieren: Blender (BlenderFoundation.Blender)"})
+    assert sent == [("k an PC: Programm installieren: Blender (BlenderFoundation.Blender)", ["Installieren", "Ablehnen"])]
+    c.post("/login", data={"pin": "4711"})
+    page = c.get("/").text
+    assert "BlenderFoundation.Blender" in page and "15 Min erlauben" not in page and "Immer erlauben" not in page
+    ask(c)
+    assert "15 Min erlauben" in c.get("/").text
+
+
+def test_an_older_database_goes_on(load, tmp_path):
+    import sqlite3
+    with sqlite3.connect(tmp_path / "t.db") as old:
+        old.execute("CREATE TABLE requests (id TEXT PRIMARY KEY, computer TEXT, user TEXT, reason TEXT, state TEXT,"
+                    " created INTEGER, decided INTEGER, decided_by TEXT)")
+        old.execute("INSERT INTO requests VALUES('old','PC','k','',  'pending', 1, NULL, NULL)")
+    main, c = load()
+    main.db.init()
+    c.post("/login", data={"pin": "4711"})
+    assert c.get("/").text.count('value="allow">15 Min erlauben') == 1

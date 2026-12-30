@@ -421,6 +421,18 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowOverlay("🚫", "Update fehlgeschlagen", ex.Message, waiting: false); }
     }
 
+    private async void UpdatePrograms_Click(object sender, RoutedEventArgs e)
+    {
+        ShowOverlay("🔄", "Programme werden aktualisiert…", "Das kann einige Minuten dauern.", waiting: true);
+        try
+        {
+            var resp = await PipeClient.UpdatePackagesAsync(auto: false);
+            var ok = resp.State == RequestState.Approved;
+            ShowOverlay(ok ? "✅" : "🚫", ok ? "Fertig" : "Es hat nicht geklappt", resp.Message, waiting: false);
+        }
+        catch (Exception ex) { ShowOverlay("🚫", "Es hat nicht geklappt", ex.Message, waiting: false); }
+    }
+
     // ---------- Overlay-Helfer ----------
     private void ShowOverlay(string icon, string title, string text, bool waiting, bool cancelable = false)
     {

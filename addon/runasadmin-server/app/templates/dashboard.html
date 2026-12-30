@@ -166,12 +166,12 @@
       <div class="row">
         <div>
           <div class="who">{{ r.user }} an {{ r.computer }}</div>
-          <div class="meta">{% if r.reason %}{{ r.reason }} · {% endif %}möchte 15 Minuten Admin</div>
+          <div class="meta">{% if r.reason %}{{ r.reason }} · {% endif %}{% if r.kind == "install" %}{{ r.app }}{% else %}möchte 15 Minuten Admin{% endif %}</div>
         </div>
         <form method="post" action="decide" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
           <input type="hidden" name="request_id" value="{{ r.id }}">
-          <button class="allow" name="action" value="allow">15 Min erlauben</button>
-          <button class="always" name="action" value="allow_always">Immer erlauben</button>
+          <button class="allow" name="action" value="allow">{{ "Installieren" if r.kind == "install" else "15 Min erlauben" }}</button>
+          {% if r.kind != "install" %}<button class="always" name="action" value="allow_always">Immer erlauben</button>{% endif %}
           <button class="deny" name="action" value="deny">Ablehnen</button>
         </form>
       </div>

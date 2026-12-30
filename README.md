@@ -66,6 +66,23 @@ das Kind per Klick erhöht, ohne jedes Mal zu fragen.
 
 ---
 
+## Ablauf: Programme installieren und aktualisieren
+
+Das Kind wird dafür **nie** Administrator, der Dienst erledigt alles über winget.
+
+- **Updates** gehen immer und ohne Nachfrage: einmal am Tag von selbst (nicht während eines
+  Vollbild-Spiels) oder über *Status* → „Programme aktualisieren". Abschalten der täglichen
+  Updates: `"AutoUpdatePrograms": false` in der `config.json`.
+- **Neue Programme** sucht das Kind in [Smooth](https://github.com/Delido/smooth). Braucht eines
+  Adminrechte, kommt die Anfrage aufs Handy (10 Minuten Zeit), und nach der Freigabe installiert
+  der Dienst es. Name und Kennung in der Anfrage stammen von winget, nicht vom Kind.
+- Was sich nur für das eigene Konto installieren lässt, braucht keine Freigabe.
+
+Damit der Dienst nichts Falsches tut, nimmt er nur eine winget-Kennung an, keine Dateien,
+Adressen oder Parameter. Geladen wird in einen Ordner, an den das Kind nicht herankommt.
+
+---
+
 ## Bestandteile
 
 | Teil | Projekt | Läuft wo |

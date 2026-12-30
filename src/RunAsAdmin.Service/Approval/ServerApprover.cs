@@ -50,6 +50,7 @@ public sealed class ServerApprover : IApprover
             Computer = ask.Computer,
             User = ask.User,
             AppName = ask.AppName,
+            Kind = ask.Kind,
             Reason = ask.Reason ?? "",
         };
         try

@@ -219,7 +219,10 @@
                                     BorderThickness="1" Padding="18">
                                 <StackPanel x:Name="StatusInfo"/>
                             </Border>
-                            <Button x:Name="UpdateBtn" Content="Nach Updates suchen" Click="Update_Click"
+                            <Button Content="Programme aktualisieren" Click="UpdatePrograms_Click"
+                                    HorizontalAlignment="Left" Cursor="Hand" Foreground="#8A93A6" FontSize="13"
+                                    Background="Transparent" BorderThickness="0" Margin="0,14,0,0" Padding="2"/>
+                            <Button x:Name="UpdateBtn" Content="Nach Updates für RunAsAdmin suchen" Click="Update_Click"
                                     HorizontalAlignment="Left" Cursor="Hand" Foreground="#8A93A6" FontSize="13"
                                     Background="Transparent" BorderThickness="0" Margin="0,14,0,0" Padding="2"/>
                         </StackPanel>

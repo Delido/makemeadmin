@@ -267,12 +267,21 @@ async def api_request(req: Request):
     reason = data.get("Reason") or ""
     app_name = data.get("AppName") or ""
     db.seen(computer)
-    db.add_request(rid, computer, user, reason)
+    install = data.get("Kind") == "install"
+    db.add_request(rid, computer, user, reason, "install" if install else "", app_name)
     # Actionable Notification: Buttons direkt in der Handy-Push. Die action-IDs
     # kodieren die Entscheidung + RequestId; der WebSocket-Listener wertet sie aus.
     msg = f"{user} an {computer} möchte 15 Minuten Admin."
     if app_name:
         msg = f"{user} an {computer} möchte '{app_name}' starten (15 Min Admin)."
+    if install:
+        await ha_notify("Programm angefragt", f"{user} an {computer}: {app_name}",
+                        actions=[
+                            {"action": f"RAA_ALLOW|{rid}", "title": "Installieren"},
+                            {"action": f"RAA_DENY|{rid}",  "title": "Ablehnen"},
+                        ],
+                        tag=f"raa_{rid}")
+        return {"RequestId": rid, "State": "pending"}
     await ha_notify("Adminrechte angefragt", msg,
                     actions=[
                         {"action": f"RAA_ALLOW|{rid}",  "title": "15 Min erlauben"},

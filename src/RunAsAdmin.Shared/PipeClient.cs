@@ -157,6 +157,14 @@ public static class PipeClient
                ?? new ElevationResponse { State = RequestState.Error, Message = "Keine Antwort erhalten." };
     }
 
+    /// <summary>Aktualisiert alle Programme des PCs. Kann lange dauern.</summary>
+    public static async Task<ElevationResponse> UpdatePackagesAsync(bool auto, CancellationToken ct = default)
+    {
+        var line = await SendAsync(new PipeMessage { Verb = PipeVerb.UpdatePackages, Auto = auto }, ct);
+        return (line is null ? null : AppConfig.Deserialize<ElevationResponse>(line))
+               ?? new ElevationResponse { State = RequestState.Error, Message = "Keine Antwort erhalten." };
+    }
+
     /// <summary>Fragt den Status einer laufenden Admin-Zeit ab.</summary>
     public static async Task<TimeAdminResponse> TimeStatusAsync(CancellationToken ct = default)
     {

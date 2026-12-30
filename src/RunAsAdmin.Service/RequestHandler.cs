@@ -48,6 +48,34 @@ public sealed class RequestHandler
         _taskLauncher = new TaskLauncher(log);
     }
 
+    /// <summary>Installations-Anfragen dürfen länger offen bleiben: das Kind wartet nicht davor.</summary>
+    private const int InstallTimeoutSeconds = 600;
+
+    /// <summary>Fragt die Eltern, ob ein Programm installiert werden darf.</summary>
+    public async Task<(bool Ok, string Decision, string Message)> AskInstallAsync(string text, string user, CancellationToken ct)
+    {
+        if (!ApprovalConfigured)
+            return (false, "Policy", "Neue Programme brauchen eine Freigabe, aber die Anbindung (Home Assistant bzw. Server) ist nicht eingerichtet.");
+        var result = await _approver.AskAsync(new ApprovalAsk
+        {
+            RequestId = Guid.NewGuid().ToString("N"),
+            User = user,
+            AppName = text,
+            Kind = "install",
+            Path = "(winget)",
+            Secret = _cfg.HomeAssistant.CallbackSecret,
+            CallbackUrl = CallbackUrl(),
+        }, Math.Max(InstallTimeoutSeconds, _cfg.ApprovalTimeoutSeconds), ct);
+        if (result.Approved) return (true, ApprovalSource, "");
+        return result.DecidedBy switch
+        {
+            // Niemand hat Nein gesagt, also darf gleich noch einmal gefragt werden.
+            "timeout" => (false, "Policy", "Keine Antwort rechtzeitig erhalten. Bitte erneut anfragen."),
+            "error" => (false, "Policy", "Die Eltern sind gerade nicht erreichbar. Bitte später erneut anfragen."),
+            _ => (false, ApprovalSource, "Die Anfrage wurde abgelehnt."),
+        };
+    }
+
     /// <summary>Status einer laufenden Admin-Zeit.</summary>
     public TimeAdminResponse TimeStatus() => new()
     {
@@ -697,6 +725,9 @@ public sealed class RequestHandler
                 "timeadmin.revoked" => new HistoryItem { Time = time, Kind = "info", Text = "Adminrechte abgelaufen" },
                 "timeadmin.denied" => new HistoryItem { Time = time, Kind = "deny", Text = "Adminrechte abgelehnt" },
                 "request.denied" => new HistoryItem { Time = time, Kind = "deny", Text = $"Abgelehnt: {name}" },
+                "packages.installed" => new HistoryItem { Time = time, Kind = "grant", Text = $"Installiert: {name}" },
+                "packages.updated" when !string.IsNullOrEmpty(name) => new HistoryItem { Time = time, Kind = "info", Text = $"Aktualisiert: {name}" },
+                "packages.failed" => new HistoryItem { Time = time, Kind = "deny", Text = $"Nicht geklappt: {name}" },
                 "launch.success" => new HistoryItem { Time = time, Kind = "grant", Text = $"Gestartet: {name}" },
                 _ => null,
             };

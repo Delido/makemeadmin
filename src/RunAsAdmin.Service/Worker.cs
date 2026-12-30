@@ -68,7 +68,11 @@ public sealed class Worker : BackgroundService
                 message = $"Achtung: waehrend der kurzen Adminrechte wurde '{name}' erhoeht gestartet. Die Rechte sind entzogen" + (killed ? ", das Programm ist beendet." : "."),
             });
         var handler = new RequestHandler(cfg, log, approver, timeAdmin);
-        var pipe = new PipeServer(cfg, log, handler);
+        var dataDir = Path.GetDirectoryName(_configPath)!;
+        var packages = new Packages.PackageManager(new Packages.Winget(Path.Combine(dataDir, "work")).Run,
+            handler.AskInstallAsync, log, dataDir) { AutoUpdate = cfg.AutoUpdatePrograms };
+        var pipe = new PipeServer(cfg, log, handler, packages);
+        if (cfg.AutoUpdatePrograms) _ = UpdateAtLatestAsync(packages, timeAdmin, log, stoppingToken);
 
         // Server-Modus: App-Entfernungen vom Dashboard an den Handler durchreichen.
         if (approver is ServerApprover sa)
@@ -97,6 +101,26 @@ public sealed class Worker : BackgroundService
         finally
         {
             log.Write("service.stop", new { });
+        }
+    }
+
+    /// <summary>
+    /// Normalerweise stößt das Tray die täglichen Updates an, wenn gerade nicht gespielt wird.
+    /// Meldet es sich tagelang nicht, macht es der Dienst von sich aus.
+    /// </summary>
+    private static async Task UpdateAtLatestAsync(Packages.PackageManager packages, TimeAdminManager timeAdmin,
+        AuditLog log, CancellationToken ct)
+    {
+        while (true)
+        {
+            try { await Task.Delay(TimeSpan.FromHours(1), ct); }
+            catch (OperationCanceledException) { return; }
+            try
+            {
+                if (!timeAdmin.IsActive && packages.IsDue(Packages.PackageManager.AtLatest))
+                    await Task.Run(() => packages.UpdateAll("SYSTEM", auto: true), ct);
+            }
+            catch (Exception ex) { log.Write("packages.auto_failed", new { error = ex.Message }); }
         }
     }
 

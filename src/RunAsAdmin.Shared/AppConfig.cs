@@ -37,6 +37,9 @@ public sealed class AppConfig
     /// </summary>
     public int ApprovalTimeoutSeconds { get; set; } = 120;
 
+    /// <summary>Programme (winget) einmal am Tag von selbst aktualisieren, ohne Nachfrage.</summary>
+    public bool AutoUpdatePrograms { get; set; } = true;
+
     /// <summary>
     /// Gesalzener Hash der Eltern-PIN, die den Einstellungsbereich schützt.
     /// null = noch keine PIN gesetzt (erste Einrichtung).

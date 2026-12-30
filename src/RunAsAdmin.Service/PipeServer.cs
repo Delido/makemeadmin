@@ -18,12 +18,14 @@ public sealed class PipeServer
     private readonly AppConfig _cfg;
     private readonly AuditLog _log;
     private readonly RequestHandler _handler;
+    private readonly Packages.PackageManager _packages;
 
-    public PipeServer(AppConfig cfg, AuditLog log, RequestHandler handler)
+    public PipeServer(AppConfig cfg, AuditLog log, RequestHandler handler, Packages.PackageManager packages)
     {
         _cfg = cfg;
         _log = log;
         _handler = handler;
+        _packages = packages;
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -150,6 +152,17 @@ public sealed class PipeServer
                 t.Join();
                 responseObject = upd;
             }
+            else if (msg.Verb == PipeVerb.InstallPackage)
+            {
+                // Zwischenstände als eigene Zeilen, die letzte ist die Antwort.
+                responseObject = await _packages.InstallAsync(msg.PackageId ?? "", user,
+                    step => WriteLineAsync(server, new ElevationResponse { State = RequestState.Approved, Decision = step }, ct), ct);
+            }
+            else if (msg.Verb == PipeVerb.UpdatePackages)
+            {
+                responseObject = await Task.Run(() => string.IsNullOrEmpty(msg.PackageId)
+                    ? _packages.UpdateAll(user, msg.Auto) : _packages.Update(msg.PackageId, user), ct);
+            }
             else if (msg.Verb == PipeVerb.PinStatus)
             {
                 responseObject = _handler.PinStatus();
@@ -183,9 +196,7 @@ public sealed class PipeServer
                 responseObject = await _handler.HandleAsync(msg.Request, user, ct);
             }
 
-            var payload = new UTF8Encoding(false).GetBytes(AppConfig.SerializeCompact(responseObject) + "\n");
-            await server.WriteAsync(payload, ct);
-            await server.FlushAsync(ct);
+            await WriteLineAsync(server, responseObject, ct);
             server.WaitForPipeDrain();
         }
         catch (Exception ex)
@@ -198,6 +209,12 @@ public sealed class PipeServer
             try { if (server.IsConnected) server.Disconnect(); } catch { }
             server.Dispose();
         }
+    }
+
+    private static async Task WriteLineAsync(Stream s, object value, CancellationToken ct)
+    {
+        await s.WriteAsync(new UTF8Encoding(false).GetBytes(AppConfig.SerializeCompact(value) + "\n"), ct);
+        await s.FlushAsync(ct);
     }
 
     /// <summary>Liest byteweise bis zum Zeilenumbruch (ohne den Stream zu schließen).</summary>

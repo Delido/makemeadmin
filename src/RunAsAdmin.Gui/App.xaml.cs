@@ -75,6 +75,7 @@ public partial class App : System.Windows.Application
 
         // Stündlich im Hintergrund nach Updates suchen und still einspielen.
         StartAutoUpdate();
+        StartProgramUpdates();
 
         // Beim Start: nur ins Tray, wenn mit /tray gestartet (z. B. Autostart),
         // sonst Fenster direkt zeigen.
@@ -186,6 +187,34 @@ public partial class App : System.Windows.Application
         };
         _updateTimer.Start();
     }
+
+    private System.Windows.Threading.DispatcherTimer? _programsTimer;
+
+    /// <summary>
+    /// Programme einmal am Tag aktualisieren, aber nicht mitten im Spiel. Ob es schon wieder
+    /// so weit ist, weiß der Dienst.
+    /// </summary>
+    private void StartProgramUpdates()
+    {
+        _programsTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
+        _programsTimer.Tick += async (_, _) =>
+        {
+            if (SHQueryUserNotificationState(out var state) != 0 || state is 2 or 3 or 4) return; // Vollbild
+            _programsTimer!.Stop();
+            try
+            {
+                if (!(await RunAsAdmin.Shared.PipeClient.TimeStatusAsync()).Active)
+                    await RunAsAdmin.Shared.PipeClient.UpdatePackagesAsync(auto: true);
+            }
+            catch { }
+            _programsTimer.Interval = TimeSpan.FromHours(1);
+            _programsTimer.Start();
+        };
+        _programsTimer.Start();
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern int SHQueryUserNotificationState(out int state);
 
     private async Task CheckAndApplyUpdateAsync()
     {

@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS requests (
     state TEXT,            -- pending | allow | deny
     created INTEGER,
     decided INTEGER,
-    decided_by TEXT
+    decided_by TEXT,
+    kind TEXT,             -- "install" oder leer (Adminrechte)
+    app TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,6 +83,10 @@ def init():
         cols = [r["name"] for r in c.execute("PRAGMA table_info(computers)").fetchall()]
         if "version" not in cols:
             c.execute("ALTER TABLE computers ADD COLUMN version TEXT")
+        cols = [r["name"] for r in c.execute("PRAGMA table_info(requests)").fetchall()]
+        for col in ("kind", "app"):
+            if col not in cols:
+                c.execute(f"ALTER TABLE requests ADD COLUMN {col} TEXT")
 
 
 def seen(computer: str, version: str | None = None):
@@ -110,12 +116,12 @@ def computers_list():
         return [dict(r) for r in rows]
 
 
-def add_request(rid, computer, user, reason):
+def add_request(rid, computer, user, reason, kind="", app=""):
     with conn() as c:
         c.execute(
-            "INSERT OR REPLACE INTO requests(id,computer,user,reason,state,created) "
-            "VALUES(?,?,?,?, 'pending', ?)",
-            (rid, computer, user, reason, int(time.time())),
+            "INSERT OR REPLACE INTO requests(id,computer,user,reason,kind,app,state,created) "
+            "VALUES(?,?,?,?,?,?, 'pending', ?)",
+            (rid, computer, user, reason, kind, app, int(time.time())),
         )
 
 
