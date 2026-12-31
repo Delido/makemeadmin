@@ -1,4 +1,3 @@
-using System.Management;
 using System.Runtime.Versioning;
 using System.Security.Principal;
 using RunAsAdmin.Service.Elevation;
@@ -25,7 +24,7 @@ public sealed class TimeAdminManager : IDisposable
     private string? _activeAccount;
     private DateTimeOffset _expiresAt;
     private Timer? _timer;
-    private ManagementEventWatcher? _procWatcher;
+    private ProcessWatch? _watch;
     private int _processCount;
     private readonly List<string> _elevatedNames = new();
 
@@ -305,19 +304,8 @@ public sealed class TimeAdminManager : IDisposable
     {
         try
         {
-            var query = new WqlEventQuery("SELECT * FROM Win32_ProcessStartTrace");
-            _procWatcher = new ManagementEventWatcher(query);
-            _procWatcher.EventArrived += (_, e) =>
-            {
-                try
-                {
-                    int Number(string key) => Convert.ToInt32(e.NewEvent.Properties[key]?.Value ?? 0);
-                    var name = e.NewEvent.Properties["ProcessName"]?.Value?.ToString() ?? "?";
-                    OnProcessStarted(account, name, Number("ProcessID"), Number("ParentProcessID"));
-                }
-                catch { /* nie werfen */ }
-            };
-            _procWatcher.Start();
+            _watch = ProcessWatch.Start(p => OnProcessStarted(account, p.Name, p.Pid, p.ParentPid));
+            if (_watch.WmiError is { } error) _log.Write("timeadmin.watch_fallback", new { error });
             return true;
         }
         catch (Exception ex)
@@ -377,9 +365,8 @@ public sealed class TimeAdminManager : IDisposable
 
     private void StopProcessWatch()
     {
-        try { _procWatcher?.Stop(); _procWatcher?.Dispose(); }
-        catch { }
-        _procWatcher = null;
+        _watch?.Dispose();
+        _watch = null;
     }
 
     public void Dispose() => Revoke("service_stop");
